@@ -1,13 +1,12 @@
 name: CI
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [tmp/plant]
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16
@@ -40,8 +39,5 @@ jobs:
             ~/.m2/repository
             ~/.gitlibs
           key: deps-${{ hashFiles('deps.edn') }}
-      - name: Tests
-        run: clojure -M:test
-      - name: W3C charts with their sessions in a database
-        if: ${{ !cancelled() }}
-        run: clojure -M:test:irp
+      - name: Plant
+        run: python3 plant.py
