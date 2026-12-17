@@ -1,0 +1,439 @@
+{
+ "about": [
+  "What every durable store must do, for every port. statecharts-py and statecharts-rs hold the same file.",
+  "Before each step the runtime is opened again, as after a restart. A chart that takes more than 200 steps for one event fails.",
+  "start: session id. send: queue an event, then deliver what is due. queue: only queue it. sleep: pass milliseconds. advance: the same, then deliver what is due.",
+  "expect: active states (all of them, with parents), some of the data, and whether the session runs. dead: [session, event, attempts] of the events given up. next_due: milliseconds since the start."
+ ],
+ "scenarios": [
+  {
+   "name": "data comes back exactly as it was",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><datamodel><data id='f' expr='227.08497622071621'/><data id='small' expr='5e-324'/><data id='t'>\"é😀 \\\"quoted\\\" line\\n\"</data><data id='l'>[1, [2.5, null], {\"k\": true}]</data><data id='copy' expr='0'/></datamodel><state id='a'><transition event='go' target='b'><assign location='copy' expr='f'/></transition></state><state id='b'/></scxml>",
+   "steps": [
+    {
+     "start": "s"
+    },
+    {
+     "send": [
+      "s",
+      "go"
+     ]
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "b"
+       ],
+       "data": {
+        "f": 227.08497622071621,
+        "copy": 227.08497622071621,
+        "small": 5e-324,
+        "t": "é😀 \"quoted\" line\n",
+        "l": [
+         1,
+         [
+          2.5,
+          null
+         ],
+         {
+          "k": true
+         }
+        ]
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "timers fire on time, earliest first, and a cancelled one never",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><datamodel><data id='seen' expr='[]'/></datamodel><state id='a'><onentry><send event='late' delay='3s'/><send event='early' delay='1s'/><send event='never' delay='2s' id='x'/></onentry><transition event='stop'><cancel sendid='x'/></transition><transition event='*'><assign location='seen' expr='seen.concat(_event.name)'/></transition></state></scxml>",
+   "steps": [
+    {
+     "start": "s"
+    },
+    {
+     "send": [
+      "s",
+      "stop"
+     ]
+    },
+    {
+     "next_due": 1000
+    },
+    {
+     "advance": 999
+    },
+    {
+     "expect": {
+      "s": {
+       "data": {
+        "seen": []
+       }
+      }
+     }
+    },
+    {
+     "advance": 1
+    },
+    {
+     "expect": {
+      "s": {
+       "data": {
+        "seen": [
+         "early"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "next_due": 3000
+    },
+    {
+     "advance": 5000
+    },
+    {
+     "expect": {
+      "s": {
+       "data": {
+        "seen": [
+         "early",
+         "late"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "next_due": null
+    }
+   ]
+  },
+  {
+   "name": "overdue timers come before a newer event",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><datamodel><data id='seen' expr='[]'/></datamodel><state id='a'><onentry><send event='t2' delay='2s'/><send event='t1' delay='1s'/></onentry><transition event='*'><assign location='seen' expr='seen.concat(_event.name)'/></transition></state></scxml>",
+   "steps": [
+    {
+     "start": "s"
+    },
+    {
+     "sleep": 5000
+    },
+    {
+     "send": [
+      "s",
+      "new"
+     ]
+    },
+    {
+     "expect": {
+      "s": {
+       "data": {
+        "seen": [
+         "t1",
+         "t2",
+         "new"
+        ]
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "history and leaving a state survive",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><datamodel><data id='exits' expr='0'/></datamodel><state id='p' initial='p1'><onexit><assign location='exits' expr='exits + 1'/></onexit><history id='h' type='deep'><transition target='p1'/></history><state id='p1'><transition event='next' target='p2'/></state><state id='p2'/><transition event='out' target='o'/></state><state id='o'><transition event='back' target='h'/></state></scxml>",
+   "steps": [
+    {
+     "start": "s"
+    },
+    {
+     "send": [
+      "s",
+      "next"
+     ]
+    },
+    {
+     "send": [
+      "s",
+      "out"
+     ]
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "o"
+       ],
+       "data": {
+        "exits": 1
+       }
+      }
+     }
+    },
+    {
+     "send": [
+      "s",
+      "back"
+     ]
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "p",
+        "p2"
+       ],
+       "data": {
+        "exits": 1
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a child chart runs on, reports, and finishes",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><datamodel><data id='seen' expr='[]'/></datamodel><state id='a'><invoke type='scxml' id='kid'><content><scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript' initial='k'><datamodel><data id='n' expr='0'/></datamodel><state id='k'><onentry><send event='tick' delay='1s'/></onentry><transition event='tick' cond='n &lt; 2' target='k'><assign location='n' expr='n + 1'/><send event='progress' target='#_parent'/></transition><transition event='tick' target='kz'/></state><final id='kz'><donedata><content expr='n'/></donedata></final></scxml></content></invoke><transition event='progress'><assign location='seen' expr='seen.concat(&quot;p&quot;)'/></transition><transition event='done.invoke.kid' target='b'><assign location='seen' expr='seen.concat(_event.data)'/></transition></state><state id='b'/></scxml>",
+   "steps": [
+    {
+     "start": "s"
+    },
+    {
+     "advance": 1000
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "a"
+       ],
+       "data": {
+        "seen": [
+         "p"
+        ]
+       }
+      }
+     }
+    },
+    {
+     "advance": 1000
+    },
+    {
+     "advance": 1000
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "b"
+       ],
+       "data": {
+        "seen": [
+         "p",
+         "p",
+         2
+        ]
+       }
+      }
+     }
+    },
+    {
+     "next_due": null
+    }
+   ]
+  },
+  {
+   "name": "leaving the state stops the child and its timers",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><datamodel><data id='seen' expr='[]'/></datamodel><state id='a'><invoke type='scxml' id='kid'><content><scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript' initial='k'><datamodel><data id='n' expr='0'/></datamodel><state id='k'><onentry><send event='tick' delay='1s'/></onentry><transition event='tick' cond='n &lt; 2' target='k'><assign location='n' expr='n + 1'/><send event='progress' target='#_parent'/></transition><transition event='tick' target='kz'/></state><final id='kz'><donedata><content expr='n'/></donedata></final></scxml></content></invoke><transition event='progress'><assign location='seen' expr='seen.concat(&quot;p&quot;)'/></transition><transition event='out' target='b'/></state><state id='b'><transition event='*'><assign location='seen' expr='seen.concat(_event.name)'/></transition></state></scxml>",
+   "steps": [
+    {
+     "start": "s"
+    },
+    {
+     "send": [
+      "s",
+      "out"
+     ]
+    },
+    {
+     "advance": 60000
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "b"
+       ],
+       "data": {
+        "seen": []
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a failing event is given up after five attempts, and holds up only its own session",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><datamodel><data id='n' expr='0'/></datamodel><state id='a'><transition event='loop' target='l'/><transition event='ok'><assign location='n' expr='n + 1'/></transition></state><state id='l'><transition target='l'/></state></scxml>",
+   "steps": [
+    {
+     "start": "bad"
+    },
+    {
+     "start": "good"
+    },
+    {
+     "sleep": 1
+    },
+    {
+     "queue": [
+      "bad",
+      "loop"
+     ]
+    },
+    {
+     "queue": [
+      "bad",
+      "ok"
+     ]
+    },
+    {
+     "send": [
+      "good",
+      "ok"
+     ]
+    },
+    {
+     "expect": {
+      "bad": {
+       "states": [
+        "a"
+       ],
+       "data": {
+        "n": 0
+       }
+      },
+      "good": {
+       "data": {
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "dead": []
+    },
+    {
+     "advance": 60000
+    },
+    {
+     "advance": 60000
+    },
+    {
+     "advance": 60000
+    },
+    {
+     "expect": {
+      "bad": {
+       "data": {
+        "n": 0
+       }
+      }
+     }
+    },
+    {
+     "dead": []
+    },
+    {
+     "advance": 60000
+    },
+    {
+     "expect": {
+      "bad": {
+       "states": [
+        "a"
+       ],
+       "data": {
+        "n": 1
+       }
+      }
+     }
+    },
+    {
+     "dead": [
+      [
+       "bad",
+       "loop",
+       5
+      ]
+     ]
+    },
+    {
+     "advance": 600000
+    },
+    {
+     "dead": [
+      [
+       "bad",
+       "loop",
+       5
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "name": "events to a finished session are dropped",
+   "chart": "<scxml xmlns='http://www.w3.org/2005/07/scxml' version='1.0' datamodel='ecmascript'><state id='a'><onentry><send event='t' delay='1s'/></onentry><transition event='end' target='z'/></state><final id='z'/></scxml>",
+   "steps": [
+    {
+     "start": "s"
+    },
+    {
+     "send": [
+      "s",
+      "end"
+     ]
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "z"
+       ],
+       "running": false
+      }
+     }
+    },
+    {
+     "send": [
+      "s",
+      "more"
+     ]
+    },
+    {
+     "advance": 5000
+    },
+    {
+     "expect": {
+      "s": {
+       "states": [
+        "z"
+       ],
+       "running": false
+      }
+     }
+    },
+    {
+     "dead": []
+    },
+    {
+     "next_due": null
+    }
+   ]
+  }
+ ]
+}
