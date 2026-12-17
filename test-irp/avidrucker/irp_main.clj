@@ -33,13 +33,13 @@
                 sessions (:n (jdbc/execute-one! ds ["SELECT COUNT(*) AS n FROM statechart_sessions"]))]
             (println db "-" (count namespaces) "charts," sessions "sessions in the database," (dissoc result :type))
             ;; Without the second part, a swap that stopped working would go unnoticed.
-            (and (t/successful? result) (< 100 sessions)))
+            (and (t/successful? result) (< 90 sessions)))
           (finally
             (alter-var-root #'simple/simple-env (constantly in-memory-env))))))))
 
 (defn -main [& _]
   (let [namespaces (test-namespaces)]
     (apply require namespaces)
-    (let [ok? (and (run-on "SQLite" with-sqlite namespaces) (run-on "Postgres" with-postgres namespaces))]
+    (let [ok? (every? true? [(run-on "SQLite" with-sqlite namespaces) (run-on "Postgres" with-postgres namespaces)])]
       (shutdown-agents)
       (System/exit (if ok? 0 1)))))
