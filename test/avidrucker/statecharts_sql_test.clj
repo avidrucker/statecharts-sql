@@ -124,7 +124,7 @@
     (fn [ds]
       (let [barrier (CyclicBarrier. 2)
             tries   (atom 0)
-            env     (open-env ds (collector 0) {})
+            env     (open-env ds (collector 0) {:max-attempts 1})
             look    (fn [env {:keys [target] :as event}]
                       (when (<= (swap! tries inc) 2) (.await barrier 10 TimeUnit/SECONDS))
                       (sql/working-memory env (if (= target :x) :y :x))
@@ -192,6 +192,15 @@
         (is (nil? more))
         (is (= [:s :bad 4 1700] [session-id (:name event) attempts at]))
         (is (re-find #"can't be stored" error))))))
+
+(deftest the-delay-counts-from-the-failure
+  (on-each-db [ds]
+    (let [clock (atom 1000)
+          env   (open-env ds (collector 0) (assoc (fixed clock) :backoff-ms 100))]
+      (sql/start! env ::chart {:session-id :s})
+      (sql/send! env :s :e)
+      (sp/receive-events! (store env) env (fn [_ _] (swap! clock + 5000) (throw (ex-info "slow" {}))) {})
+      (is (= 6100 (sql/next-due (store env)))))))
 
 (deftest an-event-that-cannot-be-read-is-a-failure
   (on-each-db [ds]

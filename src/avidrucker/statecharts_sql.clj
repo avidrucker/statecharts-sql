@@ -265,8 +265,9 @@
       :else :abort)))
 
 (defn- record-failure!
-  [{:keys [max-attempts backoff-ms]} tx now session {:keys [id event attempts]} t]
-  (let [attempt (inc attempts)
+  [{:keys [max-attempts backoff-ms now-ms]} tx session {:keys [id event attempts]} t]
+  (let [now     (now-ms) ; not when the delivery began, which may be long ago
+        attempt (inc attempts)
         dead?   (>= attempt max-attempts)
         error   (str/replace (str (.getName (class t)) ": " (ex-message t)) "\u0000" "")
         wait    (min 3600000 (* backoff-ms (bit-shift-left 1 (min 20 (dec attempt)))))]
@@ -325,7 +326,7 @@
                     (when (= :abort kind) (throw t))
                     (execute {:conn (:conn tx)} ["ROLLBACK TO SAVEPOINT delivery"])
                     (reset! (:error tx) nil)
-                    (when (= :failed kind) (record-failure! store tx now session row t))
+                    (when (= :failed kind) (record-failure! store tx session row t))
                     kind))))
             :conflict))))))
 
