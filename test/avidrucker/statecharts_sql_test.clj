@@ -230,10 +230,13 @@
   (on-each-db [ds]
     (let [env (open-env ds (collector 0) {:max-attempts 1})]
       (sql/start! env ::chart {:session-id :s})
+      (doseq [result [(promise) (java.util.concurrent.CompletableFuture/completedFuture 1)]]
+        (sql/send! env :s :e)
+        (is (= 0 (sp/receive-events! (store env) env (fn [_ _] result) {}))))
+      (is (every? #(re-find #"synchronous" (:error %)) (sql/dead-letters (store env))))
+      (is (= 2 (count (sql/dead-letters (store env)))))
       (sql/send! env :s :e)
-      (is (= 0 (sp/receive-events! (store env) env
-                 (fn [_ _] (java.util.concurrent.CompletableFuture/completedFuture 1)) {})))
-      (is (re-find #"synchronous" (:error (first (sql/dead-letters (store env)))))))))
+      (is (= 1 (sp/receive-events! (store env) env (fn [_ _] (map inc [1])) {})) "a lazy sequence is no promise"))))
 
 ;; -----------------------------------------------------------------------------
 ;; Sessions and events
@@ -314,6 +317,25 @@
 (deftest values-that-would-change-are-refused
   (doseq [bad [inc (Object.) #"regex" (keyword "a b") (java.time.Instant/now) (int-array 1) {:deep [{:in #{(atom 1)}}]}]]
     (is (thrown? clojure.lang.ExceptionInfo (sql/write-edn bad)) (str bad))))
+
+(deftest errors-are-stored-as-descriptions
+  (on-each-db [ds]
+    (let [boom (fn [_] (throw (ex-info "boom" {:n 1 :f inc})))
+          env  (open-env ds (statechart {}
+                              (state {:id :a}
+                                (on-entry {} (change boom))
+                                (transition {:event :error.execution :target :b}))
+                              (state {:id :b}
+                                (transition {:event :again} (change (fn [_] (throw (ex-info "other" {:n 2})))))
+                                (transition {:event :error.execution :target :c}
+                                  (change (fn [{:keys [_event]}] [(ops/assign :kept (-> _event :data :error))]))))
+                              (state {:id :c}))
+                 {})]
+      (sql/start! env ::chart {:session-id :s})
+      (is (= #{:b} (states env :s)) "an error while it starts")
+      (sql/send! env :s :again)
+      (is (= 1 (sql/tick! env)))
+      (is (= {:kept {:class "clojure.lang.ExceptionInfo" :message "other" :data {:n 2}}} (data env :s))))))
 
 (deftest print-settings-of-the-host-do-not-matter
   (binding [*print-length* 2 *print-level* 1 *print-meta* true *print-namespace-maps* true *print-readably* false]

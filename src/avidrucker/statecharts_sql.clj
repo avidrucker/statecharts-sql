@@ -27,7 +27,6 @@
     [com.fulcrologic.statecharts.event-queue.event-processing :as ep]
     [com.fulcrologic.statecharts.event-queue.manually-polled-queue :as mpq]
     [com.fulcrologic.statecharts.events :as evts]
-    [com.fulcrologic.statecharts.promise :as p]
     [com.fulcrologic.statecharts.protocols :as sp]
     [com.fulcrologic.statecharts.simple :as simple]
     [com.fulcrologic.statecharts.util :refer [new-uuid]]
@@ -35,7 +34,9 @@
     [next.jdbc.result-set :as rs]
     [taoensso.timbre :as log])
   (:import
-    (java.sql Connection SQLException)))
+    (clojure.lang IDeref IPending)
+    (java.sql Connection SQLException)
+    (java.util.concurrent CompletionStage)))
 
 ;; -----------------------------------------------------------------------------
 ;; Values as text
@@ -53,9 +54,8 @@
 
 (defn read-edn [s] (edn/read-string s))
 
-(defn write-edn
-  "Returns `x` as EDN. Throws if reading it would not give `x` again, e.g. because it contains a function. It is better to
-   fail here than to lose the session later."
+(defn- write-exactly
+  "Returns `x` as EDN. Throws if reading it would not give `x` again."
   [x]
   (let [s (binding [*print-length*         nil
                     *print-level*          nil
@@ -72,6 +72,32 @@
     (when-not (or (= x y) (= (comparable x) (comparable y)))
       (throw (ex-info "This value changes when it is stored as EDN" {:value x :read y})))
     s))
+
+(defn- storable? [x] (try (write-exactly x) true (catch Exception _ false)))
+
+(defn- describe-errors
+  "Replaces each exception in `x` by `{:class :message :data}`. The data is left out if it can't be stored."
+  [x]
+  (walk/prewalk (fn [v]
+                  (if (instance? Throwable v)
+                    (let [data (ex-data v)]
+                      (cond-> {:class (.getName (class v)) :message (ex-message v)}
+                        (and data (storable? data)) (assoc :data data)))
+                    v))
+    x))
+
+(defn write-edn
+  "Returns `x` as EDN. Throws if reading it would not give `x` again, e.g. because it contains a function. It is better to
+   fail here than to lose the session later.
+
+   The one exception are exceptions: the data of an `:error.execution` event contains them, and a chart may keep it. They
+   are stored as a map of `:class`, `:message` and, if possible, `:data`."
+  [x]
+  (try
+    (write-exactly x)
+    (catch Exception e
+      (let [described (describe-errors x)]
+        (if (= described x) (throw e) (write-exactly described))))))
 
 ;; -----------------------------------------------------------------------------
 ;; Connections and transactions
@@ -274,6 +300,8 @@
              "WHERE s.id = ? AND e.due <= ? AND s.retry_at <= ? ORDER BY e.due, e.id LIMIT 1")
            session now now]))
 
+(defn- promise? [x] (or (instance? CompletionStage x) (and (instance? IPending x) (instance? IDeref x))))
+
 (defn- deliver-next!
   "Delivers one event. Returns `:delivered`, `:failed`, `:conflict`, or nil if nothing is due."
   [{:keys [now-ms thaw] :as store} env handler only]
@@ -287,7 +315,7 @@
               (execute tx ["SAVEPOINT delivery"])
               (try
                 (execute tx ["DELETE FROM statechart_events WHERE id = ?" id])
-                (when (p/promise? (handler env (thaw event)))
+                (when (promise? (handler env (thaw event)))
                   (throw (ex-info "SQL storage needs a synchronous processor, but the handler returned a promise" {})))
                 (when-let [e @(:error tx)] (throw e))
                 (execute tx ["UPDATE statechart_sessions SET retry_at = 0 WHERE id = ? AND retry_at <> 0" session])
