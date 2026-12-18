@@ -73,5 +73,17 @@ charts with their sessions in both databases. `test/resources/storage_scenarios.
 [statecharts-py](https://github.com/avidrucker/statecharts-py) and
 [statecharts-rs](https://github.com/avidrucker/statecharts-rs): all three have to pass it.
 
+### Mutation testing
+
+```
+REQUIRE_POSTGRES=1 bb script/mutate.clj
+```
+
+This plants one small bug at a time in the library and checks that a test fails. The same code always gives the same
+205 bugs, in the same order. `--sample 20 --seed 7` tests a seeded sample and `--shard 2/4` a fixed part.
+The bugs that no test catches yet are listed in `script/mutation-baseline.txt`, and a run reports any that are new.
+It takes about an hour on four cores. The "mutation testing" workflow runs the same thing on GitHub, but only when
+started by hand.
+
 For now this depends on [a fork](https://github.com/avidrucker/statecharts) of the library, with bug fixes that the
 released version doesn't have.
