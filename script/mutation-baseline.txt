@@ -5,8 +5,8 @@ src/avidrucker/statecharts_sql.clj condition true #1: (if (some? session-id) ses
 src/avidrucker/statecharts_sql.clj condition true #1: (if (some? source-session-id) source-session-id target) -> (if true source-session-id target)
 src/avidrucker/statecharts_sql.clj condition true #1: (when (anything-due? this) (deliver-next! this env handler only)) -> (when true (deliver-next! this env handler only))
 src/avidrucker/statecharts_sql.clj condition true #1: (when (one tx [(str "SELECT id " condition " LIMIT 1") before]) (execute tx [(st -> (when true (execute tx [(str "DELETE " condition) before]))
-src/avidrucker/statecharts_sql.clj condition true #1: (when (some? send-id) (on-connection this #(execute % ["DELETE FROM statechart_e -> (when true (on-connection this #(execute % ["DELETE FROM statechart_events WHERE
-src/avidrucker/statecharts_sql.clj condition true #1: (when (some? send-id) (write-edn send-id)) -> (when true (write-edn send-id))
+src/avidrucker/statecharts_sql.clj condition true #1: (when (some? send-id) (id-edn send-id)) -> (when true (id-edn send-id))
+src/avidrucker/statecharts_sql.clj condition true #1: (when (some? send-id) (transact this (fn [tx] (when (pos? (changed tx ["DELETE F -> (when true (transact this (fn [tx] (when (pos? (changed tx ["DELETE FROM statech
 src/avidrucker/statecharts_sql.clj condition true #1: (when error (compare-and-set! error nil e)) -> (when true (compare-and-set! error nil e))
 src/avidrucker/statecharts_sql.clj condition true #1: (when-not (postgres? store) (jdbc/execute-one! conn ["PRAGMA busy_timeout = 1000 -> (when-not true (jdbc/execute-one! conn ["PRAGMA busy_timeout = 10000"]))
 src/avidrucker/statecharts_sql.clj condition true #1: (when-not (postgres? store) (use-wal! store)) -> (when-not true (use-wal! store))
@@ -23,22 +23,27 @@ src/avidrucker/statecharts_sql.clj false -> true #1: [*print-length* nil *print-
 src/avidrucker/statecharts_sql.clj first -> last #1: (first (execute tx sql-params)) -> (last (execute tx sql-params))
 src/avidrucker/statecharts_sql.clj if -> if-not #1: (if (postgres? store) (.rollback conn) (jdbc/execute-one! conn ["ROLLBACK"])) -> (if-not (postgres? store) (.rollback conn) (jdbc/execute-one! conn ["ROLLBACK"])
 src/avidrucker/statecharts_sql.clj if -> if-not #1: (if (some? origin) origin source-session-id) -> (if-not (some? origin) origin source-session-id)
+src/avidrucker/statecharts_sql.clj number + 1 #1: #{1 5 6 7 8 10 11 13 14 26} -> #{1 5 6 7 8 10 11 13 14 27}
+src/avidrucker/statecharts_sql.clj number + 1 #1: #{1 5 6 7 8 10 11 13 14 26} -> #{1 5 6 7 8 10 11 13 15 26}
+src/avidrucker/statecharts_sql.clj number + 1 #1: #{1 5 6 7 8 10 11 13 14 26} -> #{1 5 6 7 8 10 12 13 14 26}
+src/avidrucker/statecharts_sql.clj number + 1 #1: #{1 5 6 7 8 10 11 13 14 26} -> #{1 5 6 7 9 10 11 13 14 26}
 src/avidrucker/statecharts_sql.clj number + 1 #1: (+ (System/nanoTime) 10000000000) -> (+ (System/nanoTime) 10000000001)
 src/avidrucker/statecharts_sql.clj number + 1 #1: (:next.jdbc/update-count (one tx sql-params) 0) -> (:next.jdbc/update-count (one tx sql-params) 1)
 src/avidrucker/statecharts_sql.clj number + 1 #1: (Thread/sleep 5) -> (Thread/sleep 6)
+src/avidrucker/statecharts_sql.clj number + 1 #1: (if dead? 0 (+ now (max 1 wait))) -> (if dead? 1 (+ now (max 1 wait)))
 src/avidrucker/statecharts_sql.clj number + 1 #1: (max 1 wait) -> (max 2 wait)
 src/avidrucker/statecharts_sql.clj number + 1 #1: (min 20 (dec attempt)) -> (min 21 (dec attempt))
 src/avidrucker/statecharts_sql.clj number + 1 #1: (min 3600000 (* backoff-ms (bit-shift-left 1 (min 20 (dec attempt))))) -> (min 3600001 (* backoff-ms (bit-shift-left 1 (min 20 (dec attempt)))))
 src/avidrucker/statecharts_sql.clj number + 1 #1: {max-attempts 5 backoff-ms 1000 freeze write-edn thaw read-edn now-ms #(System/c -> {max-attempts 5 backoff-ms 1001 freeze write-edn thaw read-edn now-ms #(System/c
+src/avidrucker/statecharts_sql.clj or -> and #1: (or (nil? conn) (.isClosed conn)) -> (and (nil? conn) (.isClosed conn))
 src/avidrucker/statecharts_sql.clj or -> and #1: (or (not= 5 (bit-and 0xff (.getErrorCode e))) (pos? (- (System/nanoTime) deadlin -> (and (not= 5 (bit-and 0xff (.getErrorCode e))) (pos? (- (System/nanoTime) deadli
-src/avidrucker/statecharts_sql.clj or -> and #1: (or (some-> (:error tx) deref) (when (instance? SQLException t) t)) -> (and (some-> (:error tx) deref) (when (instance? SQLException t) t))
 src/avidrucker/statecharts_sql.clj or -> and #1: (or origintype type ::sc/chart) -> (and origintype type ::sc/chart)
 src/avidrucker/statecharts_sql.clj or -> and #1: (or type ::sc/chart) -> (and type ::sc/chart)
 src/avidrucker/statecharts_sql.clj some? -> nil? #1: (some? invoke-id) -> (nil? invoke-id)
 src/avidrucker/statecharts_sql.clj some? -> nil? #1: (some? origin) -> (nil? origin)
 src/avidrucker/statecharts_sql.clj some? -> nil? #2: (some? origin) -> (nil? origin)
 src/avidrucker/statecharts_sql.clj some? -> nil? #3: (some? source-session-id) -> (nil? source-session-id)
-src/avidrucker/statecharts_sql.clj true -> false #1: (cancel! [this _ session-id send-id] (when (some? send-id) (on-connection this # -> (cancel! [this _ session-id send-id] (when (some? send-id) (on-connection this #
-src/avidrucker/statecharts_sql.clj true -> false #1: (delete-working-memory! [this _ session-id] (let [id (write-edn session-id)] (tr -> (delete-working-memory! [this _ session-id] (let [id (write-edn session-id)] (tr
-src/avidrucker/statecharts_sql.clj true -> false #1: (discard-delayed-events! [this _ session-id] (on-connection this #(execute % ["D -> (discard-delayed-events! [this _ session-id] (on-connection this #(execute % ["D
+src/avidrucker/statecharts_sql.clj true -> false #1: (cancel! [this _ session-id send-id] (when (some? send-id) (transact this (fn [t -> (cancel! [this _ session-id send-id] (when (some? send-id) (transact this (fn [t
+src/avidrucker/statecharts_sql.clj true -> false #1: (delete-working-memory! [this _ session-id] (let [id (id-edn session-id)] (trans -> (delete-working-memory! [this _ session-id] (let [id (id-edn session-id)] (trans
+src/avidrucker/statecharts_sql.clj true -> false #1: (discard-delayed-events! [this _ session-id] ;; Only events not due yet. A faile -> (discard-delayed-events! [this _ session-id] ;; Only events not due yet. A faile
 src/avidrucker/statecharts_sql.clj true -> false #1: (save-working-memory! [this _ session-id wmem] (let [memory (freeze wmem)] (on-c -> (save-working-memory! [this _ session-id wmem] (let [memory (freeze wmem)] (on-c
