@@ -64,18 +64,19 @@
     (sql/start! env ::chart {:session-id :good :data {:far "elsewhere"}})
     (sql/send! env :bad :go)
     (sql/send! env :good :go)
-    {:tick (try (sql/tick! env) (catch SQLException e (str "threw " (.getSQLState e))))
-     :good (states env :good)
+    {:tick  (try (sql/tick! env) (catch SQLException e (str "threw " (.getSQLState e))))
+     :tick2 (try (sql/tick! env) (catch SQLException e (str "threw " (.getSQLState e))))
+     :good  (states env :good)
      :dead (count (sql/dead-letters (store env)))}))
 
 (deftest control-a-send-to-a-short-unknown-id-is-fine
   (with-postgres
-    (fn [ds] (is (= {:tick 2 :good #{:b} :dead 0} (run-forwarders ds "nowhere"))))))
+    (fn [ds] (is (= {:tick 2 :tick2 0 :good #{:b} :dead 0} (run-forwarders ds "nowhere"))))))
 
 (deftest prove-one-send-postgres-cannot-index-stops-every-session
   ;; Expected per README: the delivery fails, is dead-lettered after :max-attempts (1), and :good goes on.
   (with-postgres
-    (fn [ds] (is (= {:tick 1 :good #{:b} :dead 1} (run-forwarders ds too-long-for-a-btree))))))
+    (fn [ds] (is (= {:tick 1 :tick2 0 :good #{:b} :dead 1} (run-forwarders ds too-long-for-a-btree))))))
 
 (defn- refuse-poison!
   "Makes the database refuse an event whose target mentions poison, as a stand-in for any data the database rejects."
@@ -94,11 +95,11 @@
   (run-forwarders ds "poison"))
 
 (deftest control-postgres-data-refusal-is-a-counted-failure
-  (with-postgres (fn [ds] (is (= {:tick 1 :good #{:b} :dead 1} (run-refused ds true))))))
+  (with-postgres (fn [ds] (is (= {:tick 1 :tick2 0 :good #{:b} :dead 1} (run-refused ds true))))))
 
 (deftest prove-sqlite-data-refusal-is-a-counted-failure
   ;; sqlite-jdbc gives no SQLState, so every SQLite error is :abort.
-  (with-sqlite (fn [ds] (is (= {:tick 1 :good #{:b} :dead 1} (run-refused ds false))))))
+  (with-sqlite (fn [ds] (is (= {:tick 1 :tick2 0 :good #{:b} :dead 1} (run-refused ds false))))))
 
 ;; -----------------------------------------------------------------------------
 ;; F2: an interrupt is meant to abort a delivery (failure-kind :abort), but one that arrives while a script runs is
@@ -179,11 +180,11 @@
     (sql/tick! env)
     {:seen (:seen (data env :t)) :hook-left-armed @armed}))
 
-(deftest control-cancel-before-or-never
-  (with-postgres
-    (fn [ds]
-      (is (= {:seen [1] :hook-left-armed false} (cancel-race ds :never)))
-      (is (= {:seen [] :hook-left-armed false} (cancel-race ds :before))))))
+(deftest control-never-cancelled-is-delivered
+  (with-postgres (fn [ds] (is (= {:seen [1] :hook-left-armed false} (cancel-race ds :never))))))
+
+(deftest control-cancelled-before-the-tick-is-not-delivered
+  (with-postgres (fn [ds] (is (= {:seen [] :hook-left-armed false} (cancel-race ds :before))))))
 
 (deftest prove-a-cancel-that-committed-first-is-ignored
   (with-postgres
@@ -257,3 +258,32 @@
 
 (deftest prove-an-event-to-a-missing-session-is-dropped
   (on-each-db [ds] (is (= [] (early-event ds true)))))
+
+;; -----------------------------------------------------------------------------
+;; F8: after a failure, the session waits for the retry even if the failed event was cancelled meanwhile.
+;; -----------------------------------------------------------------------------
+
+(defn- wait-after-cancel [ds cancel?]
+  (let [clock (atom 1000)
+        chart (statechart {}
+                (data-model {:expr {:seen []}})
+                (state {:id :a}
+                  (transition {:event :bad} (change (fn [_] [(ops/assign :object (Object.))])))
+                  (transition {:event :e}
+                    (change (fn [{:keys [seen _event]}] [(ops/assign :seen (conj seen (-> _event :data :i)))])))))
+        env   (open-env ds chart {:now-ms (fn [] @clock) :backoff-ms 100})
+        q     (store env)]
+    (sql/start! env ::chart {:session-id :s})
+    (sp/send! q env {:event :bad :source-session-id :s :target :s :send-id :x})
+    (sql/tick! env)
+    (when cancel? (sp/cancel! q env :s :x))
+    (sql/send! env :s :e {:data {:i 1}})
+    {:ticked   (sql/tick! env)
+     :next-due (sql/next-due q)
+     :seen     (:seen (data env :s))}))
+
+(deftest control-a-pending-retry-holds-up-the-session
+  (on-each-db [ds] (is (= {:ticked 0 :next-due 1100 :seen []} (wait-after-cancel ds false)))))
+
+(deftest prove-nothing-to-retry-nothing-to-wait-for
+  (on-each-db [ds] (is (= {:ticked 1 :next-due nil :seen [1]} (wait-after-cancel ds true)))))
