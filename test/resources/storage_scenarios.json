@@ -3,7 +3,7 @@
   "What every durable store must do, for every port. statecharts-py and statecharts-rs hold the same file.",
   "Before each step the runtime is opened again, as after a restart. A chart that takes more than 200 steps for one event fails.",
   "start: session id. send: queue an event, then deliver what is due. queue: only queue it. sleep: pass milliseconds. advance: the same, then deliver what is due.",
-  "expect: active states (all of them, with parents), some of the data, and whether the session runs. dead: [session, event, attempts] of the events given up. next_due: milliseconds since the start."
+  "expect: active states (all of them, with parents; none once a session has ended, as SCXML's exitInterpreter leaves them all), some of the data, and whether the session runs. dead: [session, event, attempts] of the events given up. next_due: milliseconds since the start."
  ],
  "scenarios": [
   {
@@ -401,9 +401,7 @@
     {
      "expect": {
       "s": {
-       "states": [
-        "z"
-       ],
+       "states": [],
        "running": false
       }
      }
@@ -420,9 +418,7 @@
     {
      "expect": {
       "s": {
-       "states": [
-        "z"
-       ],
+       "states": [],
        "running": false
       }
      }

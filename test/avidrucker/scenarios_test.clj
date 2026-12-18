@@ -132,9 +132,7 @@
           (:send :queue) (sql/send! env (first arg) (keyword (second arg)))
           (:sleep :advance) (swap! clock + arg)
           :expect (doseq [[session wanted] arg
-                          :let [;; This library leaves all states when a session ends.
-                                wanted (merge {:running true}
-                                         (cond-> wanted (false? (:running wanted)) (assoc :states [])))]]
+                          :let [wanted (merge {:running true} wanted)]]
                     (is (= wanted (observed (sql/working-memory env (clojure.core/name session)) wanted))))
           :dead (is (= arg (mapv (fn [{:keys [session-id event attempts]}]
                                    [session-id (clojure.core/name (:name event)) attempts])
