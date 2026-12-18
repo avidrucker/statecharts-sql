@@ -3,3 +3,4 @@
 /statecharts/
 /target/
 *.db
+survivors-*.txt

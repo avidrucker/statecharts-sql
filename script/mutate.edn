@@ -1,0 +1,7 @@
+;; Settings for script/mutate.clj (mutation testing). Paths are relative to the repository.
+{:sources ["src/avidrucker/statecharts_sql.clj"]
+ ;; Must exit with 0 when every test passes. Start Postgres first and set REQUIRE_POSTGRES=1
+ ;; (see the README), or every bug in the Postgres code will seem to survive.
+ :test-command ["clojure" "-M:test"]
+ ;; Not copied for each worker: the W3C checkout isn't needed by these tests.
+ :ignore ["statecharts"]}
