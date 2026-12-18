@@ -194,10 +194,13 @@
 ;; F4: a string with a lone UTF-16 surrogate passes write-edn's round-trip check, but the drivers encode it as '?'.
 ;; -----------------------------------------------------------------------------
 
-(defn- round-trip [ds s]
-  (let [env (open-env ds (statechart {} (state {:id :a})) {})]
-    (sql/start! env ::chart {:session-id :s :data {:s s}})
-    (:s (data env :s))))
+(defn- round-trip
+  "Stores `s` in a new session, named after it, and reads it back."
+  [ds s]
+  (let [env (open-env ds (statechart {} (state {:id :a})) {})
+        id  (str "session of " (count s) " " (hash s))]
+    (sql/start! env ::chart {:session-id id :data {:s s}})
+    (:s (data env id))))
 
 (deftest control-a-surrogate-pair-comes-back
   (on-each-db [ds] (is (= "x\ud83d\ude00y" (round-trip ds "x\ud83d\ude00y")))))
@@ -251,14 +254,15 @@
 
 (defn- early-event [ds send-first? wait]
   (let [clock (atom 1000)
-        env   (open-env ds (collector) {:now-ms (fn [] @clock)})]
-    (when send-first? (sql/send! env :later :e {:data {:i 1}}))
+        env   (open-env ds (collector) {:now-ms (fn [] @clock)})
+        id    [:later send-first? wait]]
+    (when send-first? (sql/send! env id :e {:data {:i 1}}))
     (swap! clock + wait)
     (sql/tick! env)
-    (sql/start! env ::chart {:session-id :later})
-    (when-not send-first? (sql/send! env :later :e {:data {:i 1}}))
+    (sql/start! env ::chart {:session-id id})
+    (when-not send-first? (sql/send! env id :e {:data {:i 1}}))
     (sql/tick! env)
-    (:seen (data env :later))))
+    (:seen (data env id))))
 
 (deftest control-an-event-to-an-existing-session-arrives
   (on-each-db [ds] (is (= [1] (early-event ds false 0)))))
