@@ -493,10 +493,9 @@
 
   sp/DelayedEventDiscard
   (discard-delayed-events! [this _ session-id]
-    (transact this
-      (fn [tx]
-        (when (pos? (changed tx ["DELETE FROM statechart_events WHERE sender = ? AND due > ?" (id-edn session-id) (now-ms)]))
-          (forget-retries! tx))))
+    ;; Only events not due yet. A failed event was due, so no retry wait can end here.
+    (on-connection this
+      #(execute % ["DELETE FROM statechart_events WHERE sender = ? AND due > ?" (id-edn session-id) (now-ms)]))
     true))
 
 (defn- dialect [datasource]
