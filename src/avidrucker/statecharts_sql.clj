@@ -276,14 +276,17 @@
 (defn- sql-state [^SQLException e] (or (.getSQLState e) ""))
 
 (def ^:private trouble-classes
-  "SQLSTATE classes that blame the database or the connection, not the event: connection exceptions, insufficient
-   resources, operator intervention, system and internal errors."
-  #{"08" "53" "57" "58" "XX"})
+  "SQLSTATE classes that blame the database or the connection, not the event: connection exceptions, invalid
+   transaction state, invalid catalog or schema, the schema or privileges (e.g. a missing column), insufficient
+   resources, objects not ready, operator intervention, system and internal errors. Errors about the data, such as
+   class 22 or 54, blame the event."
+  #{"08" "25" "3D" "3F" "42" "53" "55" "57" "58" "XX"})
 
 (def ^:private sqlite-trouble
-  "SQLite result codes that blame the database, not the event: busy, locked, out of memory, read only, I/O error,
-   corrupt, full, can't open, not a database. The SQLite driver gives no SQLSTATE."
-  #{5 6 7 8 10 11 13 14 26})
+  "SQLite result codes that blame the database, not the event: the generic error (e.g. no such column), busy, locked,
+   out of memory, read only, I/O error, corrupt, full, can't open, not a database. A trigger's refusal is a constraint
+   error (19), which blames the event. The SQLite driver gives no SQLSTATE."
+  #{1 5 6 7 8 10 11 13 14 26})
 
 (defn- interrupt? [t]
   (or (instance? InterruptedException t) (instance? java.io.InterruptedIOException t)
