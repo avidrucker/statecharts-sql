@@ -1,6 +1,4 @@
 # Bugs that no test catches, from: bb script/mutate.clj --update-baseline
-src/avidrucker/statecharts_sql.clj <= -> < #1: (<= Long/MIN_VALUE b Long/MAX_VALUE) -> (< Long/MIN_VALUE b Long/MAX_VALUE)
-src/avidrucker/statecharts_sql.clj condition true #1: (if (<= Long/MIN_VALUE b Long/MAX_VALUE) (long b) b) -> (if true (long b) b)
 src/avidrucker/statecharts_sql.clj condition true #1: (if (postgres? store) (.rollback conn) (jdbc/execute-one! conn ["ROLLBACK"])) -> (if true (.rollback conn) (jdbc/execute-one! conn ["ROLLBACK"]))
 src/avidrucker/statecharts_sql.clj condition true #1: (if (some? origin) origin source-session-id) -> (if true origin source-session-id)
 src/avidrucker/statecharts_sql.clj condition true #1: (if (some? session-id) session-id (new-uuid)) -> (if true session-id (new-uuid))
