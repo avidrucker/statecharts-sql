@@ -20,7 +20,7 @@
 ;; pass with it. script/mutation-baseline.txt lists the survivors of the last full run, named
 ;; by file, kind, the code before and after, and which occurrence of that change in the file
 ;; it is, so moving code elsewhere doesn't rename them. A run prints new survivors and ones
-;; now caught, and exits with 1 if there are new ones.
+;; now caught, and exits with 3 if there are new ones (2 if the tests fail without any bug).
 (ns mutate
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
@@ -234,7 +234,7 @@
         (println "\nWrote" (count survivors) "survivors to script/mutation-baseline.txt")
         (shutdown-agents) (System/exit 0))
       (shutdown-agents)
-      (System/exit (if (seq new) 1 0)))))
+      (System/exit (if (seq new) 3 0)))))
 
 (when (= *file* (System/getProperty "babashka.file"))
   (apply -main *command-line-args*))

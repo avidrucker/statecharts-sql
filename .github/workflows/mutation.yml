@@ -42,7 +42,7 @@ jobs:
             ~/.gitlibs
           key: deps-${{ hashFiles('deps.edn') }}
       - name: Plant bugs
-        run: bb script/mutate.clj --shard ${{ matrix.shard }}/4 -j 2 --out survivors-${{ matrix.shard }}.txt || [ $? = 1 ]  # 1: survivors not in the baseline
+        run: bb script/mutate.clj --shard ${{ matrix.shard }}/4 -j 2 --out survivors-${{ matrix.shard }}.txt || [ $? = 3 ]  # 3: survivors not in the baseline
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
