@@ -230,7 +230,11 @@
 (deftest prove-an-equal-id-is-taken
   (on-each-db [ds]
     (is (= {:equal true :second :taken :seen [1]} (start-twice ds 1 1N)))
-    (is (= {:equal true :second :taken :seen [1]} (start-twice ds (array-map :a 1 :b 2) (array-map :b 2 :a 1))))))
+    (is (= {:equal true :second :taken :seen [1]} (start-twice ds (array-map :a 1 :b 2) (array-map :b 2 :a 1))))
+    ;; The largest long, and the first number beyond it.
+    (is (= {:equal true :second :taken :seen [1]} (start-twice ds Long/MAX_VALUE (bigint Long/MAX_VALUE))))
+    (is (= {:equal true :second :taken :seen [1]}
+          (start-twice ds 9223372036854775808N (biginteger 9223372036854775808N))))))
 
 ;; -----------------------------------------------------------------------------
 ;; F6: register! refuses explicit ids that merely look generated.
