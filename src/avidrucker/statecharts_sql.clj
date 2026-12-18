@@ -54,6 +54,8 @@
 
 (defn read-edn [s] (edn/read-string s))
 
+(def ^:private lone-char #"\x00|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]")
+
 (defn- write-exactly
   "Returns `x` as EDN. Throws if reading it would not give `x` again."
   [x]
@@ -63,8 +65,9 @@
                     *print-dup*            false
                     *print-readably*       true
                     *print-namespace-maps* false]
-            ;; Postgres can't store this character, but EDN can escape it.
-            (str/replace (pr-str x) "\u0000" "\\u0000"))
+            ;; The databases can't store these characters, but EDN can escape them: NUL, and half of a UTF-16
+            ;; pair without the other half, which the drivers would turn into "?".
+            (str/replace (pr-str x) lone-char #(format "\\u%04x" (int (.charAt ^String % 0)))))
         y (try
             (read-edn s)
             (catch Exception e
@@ -86,6 +89,29 @@
                     v))
     x))
 
+(declare write-edn)
+
+(defn- canonical
+  "Returns `id` written the same way as every id equal to it: whole numbers as longs where they fit, and the entries of
+   maps and sets in the order of their text."
+  [id]
+  (let [by-text (fn [a b] (compare (pr-str a) (pr-str b)))]
+    (walk/postwalk
+      (fn [v]
+        (cond
+          (or (instance? clojure.lang.BigInt v) (instance? java.math.BigInteger v)
+            (instance? Integer v) (instance? Short v) (instance? Byte v))
+          (let [b (bigint v)] (if (<= Long/MIN_VALUE b Long/MAX_VALUE) (long b) b))
+          (and (map? v) (not (record? v))) (into (sorted-map-by by-text) v)
+          (set? v) (into (sorted-set-by by-text) v)
+          :else v))
+      id)))
+
+(defn- id-edn
+  "Returns a session id or send id as the text the tables keep. Equal ids give equal text, e.g. 1 and 1N."
+  [id]
+  (write-edn (canonical id)))
+
 (defn write-edn
   "Returns `x` as EDN. Throws if reading it would not give `x` again, e.g. because it contains a function. It is better to
    fail here than to lose the session later.
@@ -104,7 +130,7 @@
 ;; -----------------------------------------------------------------------------
 
 (def ^:private ^:dynamic *tx*
-  "The transaction of the current delivery: `{:store-id :thread :conn :error}`."
+  "The transaction of the current delivery: `{:store-id :thread :conn :error :interrupted}`."
   nil)
 
 (defn- current-tx
@@ -168,7 +194,8 @@
   (if-let [tx (current-tx store)]
     (f tx)
     (with-open [conn (open store)]
-      (let [tx {:store-id (:store-id store) :thread (Thread/currentThread) :conn conn :error (atom nil)}]
+      (let [tx {:store-id (:store-id store) :thread (Thread/currentThread) :conn conn :error (atom nil)
+                :interrupted (atom nil)}]
         (begin! store conn)
         (try
           (let [result (binding [*tx* tx] (f tx))]
@@ -248,21 +275,37 @@
 
 (defn- sql-state [^SQLException e] (or (.getSQLState e) ""))
 
+(def ^:private trouble-classes
+  "SQLSTATE classes that blame the database or the connection, not the event: connection exceptions, insufficient
+   resources, operator intervention, system and internal errors."
+  #{"08" "53" "57" "58" "XX"})
+
+(def ^:private sqlite-trouble
+  "SQLite result codes that blame the database, not the event: busy, locked, out of memory, read only, I/O error,
+   corrupt, full, can't open, not a database. The SQLite driver gives no SQLSTATE."
+  #{5 6 7 8 10 11 13 14 26})
+
+(defn- interrupt? [t]
+  (or (instance? InterruptedException t) (instance? java.io.InterruptedIOException t)
+    (instance? java.nio.channels.ClosedByInterruptException t)))
+
 (defn- failure-kind
   "What to do after a delivery threw `t`:
 
    * `:conflict` - another worker was in the way, so try again at once.
-   * `:abort` - it is not the event's fault, e.g. the database is gone or the thread should stop.
-   * `:failed` - count it as a failed attempt."
-  [tx t]
-  (let [db-error (or (some-> (:error tx) deref) (when (instance? SQLException t) t))]
+   * `:abort` - it is not the event's fault, e.g. the database is gone or the thread should stop. `tick!` throws.
+   * `:failed` - count it as a failed attempt. Any other error, so that one event can't stop every session."
+  [{:keys [^Connection conn] :as tx} t]
+  (let [db-error (or (some-> (:error tx) deref) (when (instance? SQLException t) t))
+        state    (some-> db-error sql-state)]
     (cond
-      (or (instance? InterruptedException t) (instance? OutOfMemoryError t)) :abort
+      (or (interrupt? t) (instance? OutOfMemoryError t)) :abort
       (nil? db-error) :failed
-      (str/starts-with? (sql-state db-error) "40") :conflict
-      ;; The database refuses the data, as it would the next time.
-      (str/starts-with? (sql-state db-error) "22") :failed
-      :else :abort)))
+      (str/starts-with? state "40") :conflict
+      (or (nil? conn) (.isClosed conn)) :abort
+      (contains? trouble-classes (subs state 0 (min 2 (count state)))) :abort
+      (and (= "" state) (contains? sqlite-trouble (bit-and 0xff (.getErrorCode ^SQLException db-error)))) :abort
+      :else :failed)))
 
 (defn- record-failure!
   [{:keys [max-attempts backoff-ms now-ms]} tx session {:keys [id event attempts]} t]
@@ -315,12 +358,17 @@
             (do
               (execute tx ["SAVEPOINT delivery"])
               (try
-                (execute tx ["DELETE FROM statechart_events WHERE id = ?" id])
-                (when (promise? (handler env (thaw event)))
-                  (throw (ex-info "SQL storage needs a synchronous processor, but the handler returned a promise" {})))
-                (when-let [e @(:error tx)] (throw e))
-                (execute tx ["UPDATE statechart_sessions SET retry_at = 0 WHERE id = ? AND retry_at <> 0" session])
-                :delivered
+                (if (zero? (changed tx ["DELETE FROM statechart_events WHERE id = ?" id]))
+                  ;; Cancelled, or delivered by another worker, since this statement began.
+                  :conflict
+                  (do
+                    (when (promise? (handler env (thaw event)))
+                      (throw (ex-info "SQL storage needs a synchronous processor, but the handler returned a promise" {})))
+                    ;; The processor turns an interrupt in a script into :error.execution; it must undo the delivery.
+                    (when-let [t @(:interrupted tx)] (throw t))
+                    (when-let [e @(:error tx)] (throw e))
+                    (execute tx ["UPDATE statechart_sessions SET retry_at = 0 WHERE id = ? AND retry_at <> 0" session])
+                    :delivered))
                 (catch Throwable t
                   (let [kind (failure-kind tx t)]
                     (when (= :abort kind) (throw t))
@@ -329,6 +377,13 @@
                     (when (= :failed kind) (record-failure! store tx session row t))
                     kind))))
             :conflict))))))
+
+(defn- forget-retries!
+  "Ends the wait of sessions whose failed event is gone, e.g. cancelled. Otherwise their later events would wait for a
+   retry that never comes."
+  [tx]
+  (execute tx [(str "UPDATE statechart_sessions SET retry_at = 0 WHERE retry_at <> 0 AND NOT EXISTS "
+                 "(SELECT 1 FROM statechart_events e WHERE e.target = statechart_sessions.id AND e.attempts > 0)")]))
 
 (def ^:private orphan-ms
   "How long an event waits for a session that doesn't exist. `simple/start!` sends a new session's events before it saves
@@ -372,7 +427,7 @@
         (some-> (one tx [(str "SELECT memory FROM statechart_sessions WHERE id = ?"
                            ;; Wait for a worker that is busy with it. Then nobody changes it until the commit.
                            (when (and (postgres? this) (current-tx this)) " FOR NO KEY UPDATE"))
-                         (write-edn session-id)])
+                         (id-edn session-id)])
           :memory
           thaw))))
   (save-working-memory! [this _ session-id wmem]
@@ -380,10 +435,10 @@
       (on-connection this
         #(execute % [(str "INSERT INTO statechart_sessions (id, memory) VALUES (?, ?) "
                        "ON CONFLICT (id) DO UPDATE SET memory = excluded.memory")
-                     (write-edn session-id) memory])))
+                     (id-edn session-id) memory])))
     true)
   (delete-working-memory! [this _ session-id]
-    (let [id (write-edn session-id)]
+    (let [id (id-edn session-id)]
       (transact this
         (fn [tx]
           (execute tx ["DELETE FROM statechart_sessions WHERE id = ?" id])
@@ -408,7 +463,7 @@
                        (some? origin) (assoc :origin origin)
                        (some? send-id) (assoc :sendid send-id ::sc/send-id send-id)
                        (some? invoke-id) (assoc :invokeid invoke-id)))
-            row    [(write-edn target) (write-edn sender) (when (some? send-id) (write-edn send-id))
+            row    [(id-edn target) (id-edn sender) (when (some? send-id) (id-edn send-id))
                     (+ (now-ms) (long (or delay 0))) (freeze event)]]
         (on-connection this
           #(execute % (into ["INSERT INTO statechart_events (target, sender, send_id, due, event) VALUES (?, ?, ?, ?, ?)"]
@@ -417,14 +472,16 @@
       false))
   (cancel! [this _ session-id send-id]
     (when (some? send-id)
-      (on-connection this
-        #(execute % ["DELETE FROM statechart_events WHERE sender = ? AND send_id = ?"
-                     (write-edn session-id) (write-edn send-id)])))
+      (transact this
+        (fn [tx]
+          (when (pos? (changed tx ["DELETE FROM statechart_events WHERE sender = ? AND send_id = ?"
+                                   (id-edn session-id) (id-edn send-id)]))
+            (forget-retries! tx)))))
     true)
   (receive-events! [this env handler] (sp/receive-events! this env handler {}))
   (receive-events! [this env handler {:keys [session-id]}]
     (delete-orphans! this)
-    (let [only (when (some? session-id) (write-edn session-id))]
+    (let [only (when (some? session-id) (id-edn session-id))]
       (loop [delivered 0]
         (case (when (anything-due? this) (deliver-next! this env handler only))
           :delivered (recur (inc delivered))
@@ -433,8 +490,10 @@
 
   sp/DelayedEventDiscard
   (discard-delayed-events! [this _ session-id]
-    (on-connection this
-      #(execute % ["DELETE FROM statechart_events WHERE sender = ? AND due > ?" (write-edn session-id) (now-ms)]))
+    (transact this
+      (fn [tx]
+        (when (pos? (changed tx ["DELETE FROM statechart_events WHERE sender = ? AND due > ?" (id-edn session-id) (now-ms)]))
+          (forget-retries! tx))))
     true))
 
 (defn- dialect [datasource]
@@ -471,11 +530,25 @@
 ;; Using it
 ;; -----------------------------------------------------------------------------
 
+(defn- noticing-interrupts
+  "Wraps an execution model so that an interrupt in a script undoes the delivery, instead of becoming an
+   :error.execution event that would be committed."
+  [model]
+  (reify sp/ExecutionModel
+    (run-expression! [_ env expr]
+      (try
+        (sp/run-expression! model env expr)
+        (catch Throwable t
+          (when (and (interrupt? t) *tx* (identical? (Thread/currentThread) (:thread *tx*)))
+            (some-> (:interrupted *tx*) (compare-and-set! nil t)))
+          (throw t))))))
+
 (defn new-env
   "Returns a `simple/simple-env` that keeps its sessions and events in `store`. `extra-env` is merged into it."
   ([store] (new-env store {}))
   ([store extra-env]
-   (simple/simple-env (merge {::sc/working-memory-store store ::sc/event-queue store} extra-env))))
+   (update (simple/simple-env (merge {::sc/working-memory-store store ::sc/event-queue store} extra-env))
+     ::sc/execution-model noticing-interrupts)))
 
 (defn unstable-elements
   "Returns the elements of `chart` that a stored session refers to by an id that was generated when the chart was built.
@@ -491,14 +564,18 @@
     (vals (::sc/elements-by-id chart))))
 
 (defn register!
-  "Like `simple/register!`, but throws if the chart has an element without an id that stored sessions need."
-  [env chart-key chart]
-  (when-let [elements (seq (unstable-elements chart))]
-    (throw (ex-info (str "Stored sessions need an :id on every state and history, and an :id or :idlocation on every "
-                      "invoke. Missing in " chart-key)
-             {:chart-key chart-key
-              :elements  (mapv #(select-keys % [:node-type :id :src :parent]) elements)})))
-  (simple/register! env chart-key chart))
+  "Like `simple/register!`, but throws if the chart has an element without an id that stored sessions need.
+
+   An id like `:state100` looks generated, and a chart can't tell whether it was. If you wrote it yourself, list it in
+   `:explicit-ids`."
+  ([env chart-key chart] (register! env chart-key chart {}))
+  ([env chart-key chart {:keys [explicit-ids]}]
+   (when-let [elements (seq (remove #(contains? (set explicit-ids) (:id %)) (unstable-elements chart)))]
+     (throw (ex-info (str "Stored sessions need an :id on every state and history, and an :id or :idlocation on every "
+                       "invoke. Missing in " chart-key)
+              {:chart-key chart-key
+               :elements  (mapv #(select-keys % [:node-type :id :src :parent]) elements)})))
+   (simple/register! env chart-key chart)))
 
 (defn start!
   "Starts a session in one transaction, and returns its id. Throws if there already is a session with that id, also if it
@@ -513,7 +590,7 @@
        (fn [tx]
          ;; Reserves the id. A worker that starts the same session waits here, and then finds it taken.
          (when (zero? (changed tx ["INSERT INTO statechart_sessions (id, memory) VALUES (?, ?) ON CONFLICT (id) DO NOTHING"
-                                   (write-edn session-id) ((:freeze working-memory-store) nil)]))
+                                   (id-edn session-id) ((:freeze working-memory-store) nil)]))
            (throw (ex-info (str "There already is a session " (pr-str session-id)) {:session-id session-id})))
          (sp/save-working-memory! working-memory-store env session-id
            (sp/start! processor env chart-key {::sc/session-id      session-id
@@ -522,7 +599,8 @@
 
 (defn send!
   "Sends an event to a session. A later `tick!` delivers it, here or in another process. An event for a session that
-   doesn't exist is dropped, as the library does.
+   doesn't exist waits a minute, because a session that is being started gets its first events before it is saved. A
+   session with that id that starts within the minute gets it; after that, the event is dropped.
 
    * `:data` - The data of the event.
    * `:delay` - Milliseconds to wait."
