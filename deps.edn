@@ -6,7 +6,7 @@
          ;; A fork of fulcrologic/statecharts with bug fixes that the released version doesn't have yet.
          com.fulcrologic/statecharts
          {:git/url "https://github.com/avidrucker/statecharts"
-          :git/sha "5533a72630a2bafa5c65e2fff93316b7833626d1"}}
+          :git/sha "1ffa64d5deea9df918720219348fa36c90ace367"}}
 
  :aliases
  {:test {:extra-paths ["test" "test/resources"]
