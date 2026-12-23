@@ -467,7 +467,7 @@
                        (some? send-id) (assoc :sendid send-id ::sc/send-id send-id)
                        (some? invoke-id) (assoc :invokeid invoke-id)))
             row    [(id-edn target) (id-edn sender) (when (some? send-id) (id-edn send-id))
-                    (+ (now-ms) (long (or delay 0))) (freeze event)]]
+                    (+ (now-ms) 0) #_"TEMPORARY prove arm: delay ignored" (freeze event)]]
         (on-connection this
           #(execute % (into ["INSERT INTO statechart_events (target, sender, send_id, due, event) VALUES (?, ?, ?, ?, ?)"]
                         row)))
