@@ -33,8 +33,12 @@
           (constantly (fn sql-env
                         ([] (sql-env {}))
                         ([extra] (in-memory-env (merge {::sc/working-memory-store store ::sc/event-queue store} extra))))))
+        ;; Only the sync processor's env has the store; the async flavors keep the library's own queue.
         (alter-var-root #'runner/next-due-ms
-          (constantly (fn [_] (:due (jdbc/execute-one! ds ["SELECT MIN(due) AS due FROM statechart_events"])))))
+          (constantly (fn [queue]
+                        (if (identical? queue store)
+                          (:due (jdbc/execute-one! ds ["SELECT MIN(due) AS due FROM statechart_events"]))
+                          (mpq-next-due-ms queue)))))
         (try
           (let [result   (apply t/run-tests namespaces)
                 sessions (:n (jdbc/execute-one! ds ["SELECT COUNT(*) AS n FROM statechart_sessions"]))]
