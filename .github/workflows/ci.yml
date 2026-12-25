@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: avidrucker/statecharts
-          ref: 5533a72630a2bafa5c65e2fff93316b7833626d1
+          ref: 37207e5c45ac83ed821d19ff811071bdc18e839d
           path: statecharts
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
