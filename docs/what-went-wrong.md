@@ -2,7 +2,7 @@
 
 Mistakes made while working on this repo, oldest first. Each entry says what happened, what it caused, how
 it was caught, how it was fixed, and what prevents it. A mistake gets its entry on the day it is found
-(tracked in avidrucker/statecharts-py#76).
+(tracked in avidrucker/cross-repo-experiments#8).
 
 To add one, copy the template at the end and give it the next number.
 
