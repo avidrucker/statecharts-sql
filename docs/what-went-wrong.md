@@ -4,6 +4,8 @@ Mistakes made while working on this repo, oldest first. Each entry says what hap
 it was caught, how it was fixed, and what prevents it. A mistake gets its entry on the day it is found
 (tracked in avidrucker/cross-repo-experiments#8).
 
+Ideas these entries suggest are in `docs/claude-ideas.md`. They are not rules.
+
 To add one, copy the template at the end and give it the next number.
 
 ## WWG-1: The database speedup missed the async engines (2026-12-23)
@@ -19,13 +21,7 @@ To add one, copy the template at the end and give it the next number.
   wait in all four flavors.
 - **Fix:** the replacement asks the database only when the queue is the store, and otherwise calls the
   runner's own `next-due-ms`. The step then took 23 s.
-- **Prevention:** rule 1 below.
-
-## Rules these entries suggest
-
-1. **When a harness swaps one component (store, env, queue), find every path that uses the component it
-   replaces.** Here that means the sync and async flavors. Check each path, then measure that the change took
-   effect in all of them. (WWG-1)
+- **Prevention:** idea 1 in `docs/claude-ideas.md` (not approved).
 
 ## Template
 
@@ -36,5 +32,5 @@ To add one, copy the template at the end and give it the next number.
 - **Effect:**
 - **How it was caught:**
 - **Fix:**
-- **Prevention:** <a rule above, a new rule, or why none is needed>
+- **Prevention:** <an idea in `docs/claude-ideas.md`, or why none is needed>
 ```
